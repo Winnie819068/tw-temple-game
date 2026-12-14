@@ -1,0 +1,931 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>台灣廟宇・Q版虛擬拜拜 RPG</title>
+  <!-- 讓 iPhone 和 Android 加到主畫面時，隱藏網址列、像真實 App 一樣全螢幕開啟 -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="台灣虛擬拜拜">
+
+  <!-- 自訂 App 桌面圖示與網頁分頁小圖示 (紅底金邊的廟宇圖案) -->
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%237f1d1d'/><text x='50' y='72' font-size='65' text-anchor='middle'>🏯</text></svg>">
+  <link rel="apple-touch-icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%237f1d1d'/><text x='50' y='72' font-size='65' text-anchor='middle'>🏯</text></svg>">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body {
+      background-color: #1c1917;
+      margin: 0;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      font-family: "Microsoft JhengHei", sans-serif;
+      user-select: none;
+      overflow: hidden;
+    }
+    canvas {
+      background-color: #d6c3a5;
+      border-left: 4px solid #b45309;
+      border-right: 4px solid #b45309;
+      touch-action: none;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 整個遊戲的外框容器 (注意：彈窗與按鈕都要包在這個 div 裡面) -->
+  <div class="relative flex flex-col items-center shadow-2xl">
+    
+    <!-- 頂部狀態列 -->
+    <div class="w-[360px] bg-red-900 text-amber-300 px-4 py-2 rounded-t-xl flex justify-between items-center border-x-4 border-t-4 border-amber-600 text-sm font-bold">
+      <select id="temple-select" onchange="changeTemple()" class="bg-red-950 text-amber-300 font-bold rounded px-1.5 py-0.5 border border-amber-500/50 outline-none">
+        <option value="longshan">🏯 艋舺龍山寺</option>
+        <option value="zhenlan">🏮 大甲鎮瀾宮</option>
+        <option value="xiahai">💕 霞海城隍廟</option>
+        <option value="zinan">💰 竹山紫南宮</option>
+      </select>
+      <span>🪙 <span id="coins">1000</span> 文 ｜ ✨ 福氣 <span id="karma">0</span></span>
+    </div>
+
+    <!-- 2D 遊戲主畫布 -->
+    <canvas id="gameCanvas" width="360" height="520"></canvas>
+
+    <!-- 動態互動按鈕 (走靠近設施時才會出現) -->
+    <button id="action-btn" onclick="triggerInteraction()" class="hidden absolute bottom-12 bg-amber-500 hover:bg-amber-400 active:scale-95 text-red-950 font-extrabold px-6 py-2.5 rounded-full shadow-xl border-2 border-red-900 animate-bounce z-10">
+      🙏 點擊互動
+    </button>
+
+    <!-- 底部提示列 -->
+    <div class="w-[360px] bg-stone-900 text-amber-100/90 text-xs text-center py-2 rounded-b-xl border-x-4 border-b-4 border-amber-600">
+      👆 點擊廟宇地板任意位置，移動小人物走動
+    </div>
+
+    <!-- 通用遊戲互動彈窗 (預設隱藏) -->
+    <div id="modal-overlay" class="hidden absolute inset-0 bg-black/75 flex justify-center items-center p-4 z-20 rounded-xl">
+      <div class="bg-[#fdf8f0] border-4 border-amber-600 rounded-2xl w-full max-w-[320px] p-4 text-center shadow-2xl relative">
+        <button onclick="closeModal()" class="absolute top-2 right-3 text-stone-500 hover:text-red-800 font-bold text-lg">✕</button>
+        <h3 id="modal-title" class="text-lg font-extrabold text-red-900 border-b-2 border-amber-500/40 pb-2 mb-3">標題</h3>
+        <div id="modal-body" class="text-sm text-stone-800 space-y-3"></div>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+
+    // --- 1. 遊戲角色與動畫狀態 ---
+    const player = {
+      x: 180,
+      y: 420,
+      targetX: 180,
+      targetY: 420,
+      speed: 3,
+      facing: 'up',
+      walkFrame: 0
+    };
+
+    let globalTime = 0;
+    let clickEffect = null;
+
+    // --- 廟宇五大互動設施座標 ---
+    const facilities = [
+      { id: 'incense', name: '天公爐・點香拜拜', icon: '⚱️', x: 180, y: 215, btnText: '🔥 點香三拜' },
+      { id: 'donate',  name: '功德箱',           icon: '🧧', x: 65,  y: 230, btnText: '💰 添香油錢' },
+      { id: 'lamp',    name: '光明燈牆',         icon: '🏮', x: 295, y: 230, btnText: '✨ 點光明燈' },
+      { id: 'fortune', name: '靈籤筒',           icon: '🎋', x: 65,  y: 380, btnText: '🎲 求籤擲筊' },
+      { id: 'chess',   name: '廟埕棋桌(阿伯)',   icon: '♟️', x: 290, y: 380, btnText: '⚔️ 跟阿伯下棋' }
+    ];
+    let nearbyFacility = null;
+
+    // --- 第 3 步：遊戲數值與動畫狀態 ---
+    let coins = 1000;
+    let karma = 0;
+    let litLamps = [];
+    let incenseBurnTime = 0;
+    let floatingTexts = [];
+
+    let worshipAnim = {
+      active: false,
+      timer: 0,
+      godGlow: 0
+    };
+
+    function updateHeaderUI() {
+      document.getElementById('coins').innerText = coins;
+      document.getElementById('karma').innerText = karma;
+    }
+
+    function addFloatingText(text, x, y, color = '#fde047') {
+      floatingTexts.push({ text, x, y, alpha: 1, color });
+    }
+
+    // --- 2. 監聽手機觸控與滑鼠點擊 ---
+    canvas.addEventListener('pointerdown', (e) => {
+      if (worshipAnim.active) return; // 拜拜期間不能亂跑
+      const rect = canvas.getBoundingClientRect();
+      const clickX = (e.clientX - rect.left) * (canvas.width / rect.width);
+      const clickY = (e.clientY - rect.top) * (canvas.height / rect.height);
+
+      player.targetX = Math.max(30, Math.min(330, clickX));
+      player.targetY = Math.max(190, Math.min(490, clickY));
+      clickEffect = { x: player.targetX, y: player.targetY, radius: 5, alpha: 1 };
+    });
+
+    // --- 3. 更新遊戲邏輯 ---
+    function update() {
+      globalTime += 0.05;
+
+      if (incenseBurnTime > 0) incenseBurnTime--;
+      if (worshipAnim.godGlow > 0) worshipAnim.godGlow -= 0.02;
+
+      for (let i = floatingTexts.length - 1; i >= 0; i--) {
+        floatingTexts[i].y -= 0.35;
+        floatingTexts[i].alpha -= 0.005;
+        if (floatingTexts[i].alpha <= 0) floatingTexts.splice(i, 1);
+      }
+
+      // 拜拜動畫演出
+      if (worshipAnim.active) {
+        worshipAnim.timer++;
+        player.facing = 'up';
+        player.walkFrame = 0;
+
+        if (worshipAnim.timer >= 150) {
+          worshipAnim.active = false;
+          incenseBurnTime = 600;
+          worshipAnim.godGlow = 1.0;
+          karma += 10;
+          updateHeaderUI();
+          addFloatingText('✨ 誠心感應・福氣 +10 ✨', 180, 140, '#fde047');
+        }
+        return;
+      }
+
+      // 移動小人
+      const dx = player.targetX - player.x;
+      const dy = player.targetY - player.y;
+      const dist = Math.hypot(dx, dy);
+
+      if (dist > 3) {
+        player.x += (dx / dist) * player.speed;
+        player.y += (dy / dist) * player.speed;
+        player.walkFrame += 0.25;
+
+        if (Math.abs(dx) > Math.abs(dy)) {
+          player.facing = dx > 0 ? 'right' : 'left';
+        } else {
+          player.facing = dy > 0 ? 'down' : 'up';
+        }
+      } else {
+        player.walkFrame = 0;
+      }
+
+      if (clickEffect) {
+        clickEffect.radius += 1.2;
+        clickEffect.alpha -= 0.04;
+        if (clickEffect.alpha <= 0) clickEffect = null;
+      }
+
+      // 檢查小人是否靠近任何設施
+      nearbyFacility = null;
+      for (const item of facilities) {
+        if (Math.hypot(player.x - item.x, player.y - item.y) < 55) {
+          nearbyFacility = item;
+          break;
+        }
+      }
+
+      const actionBtn = document.getElementById('action-btn');
+      if (nearbyFacility) {
+        actionBtn.innerText = nearbyFacility.btnText;
+        actionBtn.classList.remove('hidden');
+      } else {
+        actionBtn.classList.add('hidden');
+      }
+    }
+
+    // --- 4. 繪製遊戲畫面 ---
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // A. 地磚格線
+      ctx.strokeStyle = 'rgba(120, 80, 40, 0.15)';
+      ctx.lineWidth = 1;
+      for (let x = 0; x < canvas.width; x += 40) {
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke();
+      }
+      for (let y = 0; y < canvas.height; y += 40) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke();
+      }
+
+      // B. 大殿神龕
+      ctx.fillStyle = '#7f1d1d';
+      ctx.fillRect(20, 10, 320, 160);
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(20, 10, 320, 160);
+
+      ctx.fillStyle = '#b45309';
+      ctx.fillRect(10, 5, 340, 20);
+      ctx.fillStyle = '#fef3c7';
+      ctx.font = 'bold 14px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(currentTemple.plaque, 180, 20);
+
+      // C. 神明與發光神光
+      const glowRadius = 42 + Math.sin(globalTime * 2) * 5;
+      const gradient = ctx.createRadialGradient(180, 95, 5, 180, 95, glowRadius);
+      gradient.addColorStop(0, 'rgba(253, 224, 71, 0.9)');
+      gradient.addColorStop(1, 'rgba(253, 224, 71, 0)');
+      ctx.fillStyle = gradient;
+      ctx.beginPath();
+      ctx.arc(180, 95, glowRadius, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.font = '48px sans-serif';
+      ctx.fillText(currentTemple.icon, 180, 110);
+
+      ctx.fillStyle = '#450a0a';
+      ctx.fillRect(70, 130, 220, 35);
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(70, 130, 220, 35);
+
+      // D. 點擊波紋
+      if (clickEffect) {
+        ctx.strokeStyle = `rgba(217, 119, 6, ${clickEffect.alpha})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(clickEffect.x, clickEffect.y, clickEffect.radius, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // D-2. 廟宇五大設施
+      for (const item of facilities) {
+        const isNear = nearbyFacility && nearbyFacility.id === item.id;
+        if (isNear) {
+          ctx.fillStyle = 'rgba(251, 191, 36, 0.35)';
+          ctx.beginPath();
+          ctx.arc(item.x, item.y + 8, 28 + Math.sin(globalTime * 4) * 3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.font = '32px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(item.icon, item.x, item.y + 8);
+
+        ctx.fillStyle = isNear ? '#991b1b' : '#44403c';
+        ctx.font = 'bold 11px sans-serif';
+        ctx.fillText(item.name, item.x, item.y + 24);
+      }
+
+      // D-3. 香爐三柱香與白煙
+      if (incenseBurnTime > 0) {
+        ctx.strokeStyle = '#dc2626';
+        ctx.lineWidth = 2;
+        [-4, 0, 4].forEach(offset => {
+          ctx.beginPath();
+          ctx.moveTo(180 + offset, 205);
+          ctx.lineTo(180 + offset * 1.5, 190);
+          ctx.stroke();
+        });
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
+        for (let i = 0; i < 3; i++) {
+          const smokeY = 185 - ((globalTime * 25 + i * 15) % 45);
+          const smokeX = 180 + Math.sin(globalTime * 3 + i) * 6;
+          ctx.beginPath();
+          ctx.arc(smokeX, smokeY, 4 + (185 - smokeY) * 0.1, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // 光明燈牆金光
+      if (litLamps.length > 0) {
+        ctx.fillStyle = `rgba(253, 224, 71, ${0.4 + Math.sin(globalTime * 5) * 0.2})`;
+        ctx.beginPath();
+        ctx.arc(295, 225, 22, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // D-4. 在廟埕棋桌旁邊畫一位「下棋阿伯」
+      const uncleX = 325, uncleY = 372;
+      ctx.fillStyle = 'rgba(0,0,0,0.2)';
+      ctx.beginPath(); ctx.ellipse(uncleX, uncleY + 14, 10, 4, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#f5f5f4'; // 白色汗衫
+      ctx.beginPath(); ctx.roundRect(uncleX - 9, uncleY - 3, 18, 15, 5); ctx.fill();
+      ctx.fillStyle = '#fed7aa'; // 臉
+      ctx.beginPath(); ctx.arc(uncleX, uncleY - 12, 11, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#d6d3d1'; // 白頭髮
+      ctx.beginPath(); ctx.arc(uncleX, uncleY - 15, 11, Math.PI, Math.PI * 2); ctx.fill();
+      // E. 畫 Q 版小人物
+      drawPlayer(player.x, player.y);
+
+      // F. 神明降福光柱
+      if (worshipAnim.godGlow > 0) {
+        ctx.fillStyle = `rgba(254, 240, 138, ${worshipAnim.godGlow * 0.45})`;
+        ctx.beginPath();
+        ctx.moveTo(140, 100);
+        ctx.lineTo(220, 100);
+        ctx.lineTo(player.x + 35, player.y + 15);
+        ctx.lineTo(player.x - 35, player.y + 15);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // G. 飄浮獎勵文字
+      for (const ft of floatingTexts) {
+        ctx.save();
+        ctx.globalAlpha = ft.alpha;
+        ctx.font = 'bold 15px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.strokeStyle = '#450a0a';
+        ctx.lineWidth = 3;
+        ctx.strokeText(ft.text, ft.x, ft.y);
+        ctx.fillStyle = ft.color;
+        ctx.fillText(ft.text, ft.x, ft.y);
+        ctx.restore();
+      }
+    }
+
+    // 繪製 Q 版小人物
+    function drawPlayer(x, y) {
+      let bowOffset = 0;
+      if (worshipAnim.active) {
+        bowOffset = Math.abs(Math.sin((worshipAnim.timer / 50) * Math.PI)) * 8;
+      }
+
+      const bounce = worshipAnim.active 
+        ? bowOffset 
+        : (player.walkFrame > 0 ? Math.abs(Math.sin(player.walkFrame)) * -4 : Math.sin(globalTime * 2) * 1.5);
+
+      // 腳底陰影
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+      ctx.beginPath();
+      ctx.ellipse(x, y + 16, 12, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 雙腳
+      const leftFootOffset = Math.sin(player.walkFrame) * 5;
+      const rightFootOffset = -Math.sin(player.walkFrame) * 5;
+      ctx.fillStyle = '#1f2937';
+      ctx.beginPath();
+      ctx.arc(x - 6, y + 12 + leftFootOffset, 4, 0, Math.PI * 2);
+      ctx.arc(x + 6, y + 12 + rightFootOffset, 4, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 身體
+      ctx.fillStyle = '#2563eb';
+      ctx.beginPath();
+      ctx.roundRect(x - 11, y - 4 + bounce, 22, 18, 6);
+      ctx.fill();
+
+      // 頭部
+      ctx.fillStyle = '#fde68a';
+      ctx.beginPath();
+      ctx.arc(x, y - 14 + bounce, 13, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 頭髮
+      ctx.fillStyle = '#18181b';
+      ctx.beginPath();
+      ctx.arc(x, y - 17 + bounce, 13, Math.PI, Math.PI * 2);
+      ctx.fill();
+
+      // 眼睛
+      if (player.facing !== 'up') {
+        ctx.fillStyle = '#000';
+        const eyeOffsetX = player.facing === 'left' ? -3 : (player.facing === 'right' ? 3 : 0);
+        ctx.beginPath();
+        ctx.arc(x - 4 + eyeOffsetX, y - 13 + bounce, 1.8, 0, Math.PI * 2);
+        ctx.arc(x + 4 + eyeOffsetX, y - 13 + bounce, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // 拜拜時手持三柱香
+      if (worshipAnim.active) {
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 2;
+        [-3, 0, 3].forEach(ox => {
+          ctx.beginPath();
+          ctx.moveTo(x + ox, y - 22 + bounce);
+          ctx.lineTo(x + ox, y - 34 + bounce);
+          ctx.stroke();
+        });
+        ctx.fillStyle = '#f97316';
+        ctx.beginPath();
+        ctx.arc(x, y - 35 + bounce, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // --- 5. 彈窗與設施互動邏輯 ---
+    function closeModal() {
+      document.getElementById('modal-overlay').classList.add('hidden');
+    }
+
+    function triggerInteraction() {
+      if (!nearbyFacility || worshipAnim.active) return;
+
+      if (nearbyFacility.id === 'incense') {
+        player.targetX = 180;
+        player.targetY = 245;
+        worshipAnim.active = true;
+        worshipAnim.timer = 0;
+        return;
+      }
+
+      const overlay = document.getElementById('modal-overlay');
+      const title = document.getElementById('modal-title');
+      const body = document.getElementById('modal-body');
+      overlay.classList.remove('hidden');
+
+      if (nearbyFacility.id === 'donate') {
+        title.innerText = '🧧 添香油錢・廣結善緣';
+        body.innerHTML = `
+          <p class="text-stone-600">隨喜功德，護持廟宇香火鼎盛</p>
+          <div class="grid grid-cols-3 gap-2 my-2">
+            <button onclick="donateCoins(100)" class="bg-amber-100 hover:bg-amber-200 border border-amber-600 py-2 rounded-lg font-bold text-red-900">100 文</button>
+            <button onclick="donateCoins(300)" class="bg-amber-100 hover:bg-amber-200 border border-amber-600 py-2 rounded-lg font-bold text-red-900">300 文</button>
+            <button onclick="donateCoins(500)" class="bg-amber-100 hover:bg-amber-200 border border-amber-600 py-2 rounded-lg font-bold text-red-900">500 文</button>
+          </div>
+          <button onclick="workAtTemple()" class="w-full bg-stone-200 text-stone-700 text-xs py-2 rounded-lg mt-2">
+            🧹 幫忙掃廟埕賺香油錢 (+200 文)
+          </button>
+        `;
+      }
+
+      if (nearbyFacility.id === 'lamp') {
+        title.innerText = '🏮 祈福光明燈牆 (每盞 200 文)';
+        const lamps = [
+          { type: '平安燈', desc: '消災解厄、闔家安康' },
+          { type: '財利燈', desc: '財源廣進、事業興隆' },
+          { type: '姻緣燈', desc: '良緣早現、感情圓滿' },
+          { type: '文昌燈', desc: '金榜題名、智慧大開' }
+        ];
+        body.innerHTML = `
+          <div class="space-y-2 text-left">
+            ${lamps.map(l => {
+              const isLit = litLamps.includes(l.type);
+              return `
+                <div class="flex justify-between items-center p-2 rounded-lg border ${isLit ? 'bg-amber-200/70 border-amber-600' : 'bg-white border-stone-300'}">
+                  <div>
+                    <div class="font-bold text-red-900">${isLit ? '🔥 ' : '🏮 '}${l.type}</div>
+                    <div class="text-xs text-stone-500">${l.desc}</div>
+                  </div>
+                  <button onclick="lightLamp('${l.type}')" ${isLit ? 'disabled' : ''} class="px-3 py-1 rounded text-xs font-bold ${isLit ? 'bg-amber-600 text-white' : 'bg-red-800 text-amber-200'}">
+                    ${isLit ? '已點亮' : '點燈'}
+                  </button>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `;
+      }
+
+      if (nearbyFacility.id === 'fortune' || nearbyFacility.id === 'chess') {
+        // 4. 靈籤筒：求籤擲筊
+      if (nearbyFacility.id === 'fortune') {
+        openFortuneModal();
+      }
+
+      // 5. 廟埕棋桌：跟阿伯下象棋
+      if (nearbyFacility.id === 'chess') {
+        openChessModal();
+      }
+      }
+    }
+
+    function donateCoins(amount) {
+      if (coins < amount) {
+        alert('香油錢不夠囉！可以先點「幫忙掃廟埕」賺取銅錢。');
+        return;
+      }
+      coins -= amount;
+      const gainKarma = Math.floor(amount / 10);
+      karma += gainKarma;
+      updateHeaderUI();
+      addFloatingText(`🧧 功德無量・福氣 +${gainKarma}`, player.x, player.y - 30, '#fbbf24');
+
+      document.getElementById('modal-body').innerHTML = `
+        <div class="bg-red-50 border-2 border-red-800 p-3 rounded-xl space-y-1">
+          <div class="text-red-900 font-extrabold text-base">📜 廟宇電子感謝狀</div>
+          <p class="text-xs text-stone-600">感謝十方善信虔誠樂捐</p>
+          <div class="text-xl font-black text-amber-700 my-1">功德金 ${amount} 文</div>
+          <p class="text-xs text-red-800 font-bold">神明庇佑・福氣 +${gainKarma}</p>
+        </div>
+        <button onclick="closeModal()" class="w-full bg-red-800 text-amber-200 font-bold py-2 rounded-lg mt-2">收下感謝狀</button>
+      `;
+    }
+
+    function workAtTemple() {
+      coins += 200;
+      updateHeaderUI();
+      closeModal();
+      addFloatingText('🧹 勤勞掃地・獲得 200 文！', player.x, player.y - 30, '#86efac');
+    }
+
+    function lightLamp(lampType) {
+      if (coins < 200) {
+        alert('銅錢不足 200 文，先去功德箱那邊幫忙掃地賺銅錢吧！');
+        return;
+      }
+      coins -= 200;
+      karma += 25;
+      litLamps.push(lampType);
+      updateHeaderUI();
+      closeModal();
+      worshipAnim.godGlow = 0.8;
+      addFloatingText(`🏮 點亮【${lampType}】福氣 +25`, 295, 200, '#fde047');
+    }
+    // ==========================================
+    // 🎋 功能四：台灣廟宇靈籤與擲筊系統
+    // ==========================================
+    const fortunePoems = [
+      { no: '第一籤【大吉】', poem: '曉日瞳瞳萬象融，春風吹送百花紅；\n貴人相助前程遠，福祿雙全事事通。', explain: '運勢如旭日東昇，近期將有貴人相助，事業與學業皆能順利突破。' },
+      { no: '第八籤【上吉】', poem: '雲開月出正分明，不須進退問前程；\n婚姻皆由天註定，和合清吉萬事成。', explain: '迷霧已散，心中所求之事已有明朗方向，保持誠心必有好結果。' },
+      { no: '第十五籤【中吉】', poem: '風恬浪靜好行船，恰是中秋月一輪；\n凡事不須多憂慮，福祿自有慶家門。', explain: '目前局勢平穩安泰，不必過度焦慮，按部就班即能平安順遂。' },
+      { no: '第二十三籤【中平】', poem: '欲去長江水闊茫，前途未遂運未通；\n如今且守安分己，待得時來風送帆。', explain: '時機尚未完全成熟，宜守不宜進，先充實自己靜待良機。' },
+      { no: '第三十六籤【上上】', poem: '福如東海壽如山，君爾何須問中間；\n榮華富貴天註定，太白貴人守身邊。', explain: '極佳之籤！神明護佑，財運與福氣雙雙臨門，放手去做吧。' }
+    ];
+    let currentDrawnFortune = null;
+    const temples = {
+      longshan: { plaque: '【 大 雄 寶 殿 】', icon: '🪷', blessing: '觀音菩薩庇佑・平安' },
+      zhenlan:  { plaque: '【 聖 母 寶 殿 】', icon: '👑', blessing: '大甲媽祖庇佑・順風' },
+      xiahai:   { plaque: '【 月 老 殿 堂 】', icon: '🧶', blessing: '月下老人庇佑・良緣' },
+      zinan:    { plaque: '【 福 德 正 神 】', icon: '🪙', blessing: '紫南宮土地公・發財' }
+    };
+    let currentTemple = temples.longshan;
+
+    function changeTemple() {
+      const key = document.getElementById('temple-select').value;
+      currentTemple = temples[key];
+      incenseBurnTime = 0; // 換廟後香爐重置
+      addFloatingText(`抵達新廟宇・${currentTemple.blessing}`, 180, 175, '#fde047');
+    }
+    function openFortuneModal() {
+      currentDrawnFortune = fortunePoems[Math.floor(Math.random() * fortunePoems.length)];
+      document.getElementById('modal-title').innerText = '🎋 虔誠求籤・請示神明';
+      document.getElementById('modal-body').innerHTML = `
+        <div class="text-5xl my-2 animate-bounce">🎋</div>
+        <p class="font-bold text-red-900">你誠心搖動籤筒，跳出了一支靈籤！</p>
+        <div class="bg-amber-100 border border-amber-600 py-2 px-4 rounded-lg font-extrabold text-amber-900">
+          ${currentDrawnFortune.no.split('【')[0]}
+        </div>
+        <p class="text-xs text-stone-600">依台灣傳統禮俗，需擲出「聖杯」確認此籤為神明所賜</p>
+        <button onclick="throwJiaobei()" class="w-full bg-red-800 hover:bg-red-700 text-amber-200 font-bold py-2.5 rounded-xl shadow">
+          🌙 擲筊請示神明
+        </button>
+      `;
+    }
+
+    function throwJiaobei() {
+      // 模擬兩片筊杯正反面 (0:平面/陽, 1:凸面/陰)
+      const b1 = Math.random() < 0.5 ? 0 : 1;
+      const b2 = Math.random() < 0.5 ? 0 : 1;
+      const body = document.getElementById('modal-body');
+
+      if (b1 !== b2) {
+        // 一平一凸：聖杯！(機率 50%)
+        karma += 15;
+        updateHeaderUI();
+        addFloatingText('🌙 聖杯！神明賜籤・福氣 +15', player.x, player.y - 30, '#fde047');
+        body.innerHTML = `
+          <div class="text-amber-600 font-extrabold text-base">🌙 聖杯！（一平一凸）</div>
+          <div class="bg-[#fffbeb] border-2 border-red-800 rounded-xl p-3 text-left space-y-2 shadow-inner">
+            <div class="text-center font-black text-red-900 border-b border-red-200 pb-1">${currentDrawnFortune.no}</div>
+            <p class="font-bold text-stone-800 whitespace-pre-line text-center leading-relaxed">${currentDrawnFortune.poem}</p>
+            <p class="text-xs text-stone-600 bg-amber-100/70 p-2 rounded">💡 <strong>解籤：</strong>${currentDrawnFortune.explain}</p>
+          </div>
+          <button onclick="closeModal()" class="w-full bg-red-800 text-amber-200 font-bold py-2 rounded-lg">感恩收下籤詩</button>
+        `;
+      } else if (b1 === 0 && b2 === 0) {
+        // 兩平面：笑杯
+        body.innerHTML = `
+          <div class="text-4xl my-2">😄 🌙🌙</div>
+          <div class="text-amber-700 font-extrabold text-base">【笑杯】（兩平面朝上）</div>
+          <p class="text-xs text-stone-600">神明微笑未決，可能是問題還不夠清楚，請重新抽一支籤再問問看！</p>
+          <button onclick="openFortuneModal()" class="w-full bg-amber-600 text-white font-bold py-2 rounded-lg mt-2">🔄 重新搖籤筒</button>
+        `;
+      } else {
+        // 兩凸面：陰杯
+        body.innerHTML = `
+          <div class="text-4xl my-2">🙈 🌑🌑</div>
+          <div class="text-stone-700 font-extrabold text-base">【陰杯】（兩凸面朝上）</div>
+          <p class="text-xs text-stone-600">神明表示這支籤不適合你，請靜心默念祈願後再重新求籤。</p>
+          <button onclick="openFortuneModal()" class="w-full bg-stone-700 text-amber-200 font-bold py-2 rounded-lg mt-2">🙏 誠心重新求籤</button>
+        `;
+      }
+    }
+
+    // ==========================================
+    // ♟️ 功能五：廟埕象棋對弈系統 (玩家紅方 vs 阿伯黑方)
+    // ==========================================
+    let chessBoard = [];
+    let selectedCell = null;
+    let validMoves = [];
+    let chessTurn = 'red'; // 'red' 玩家, 'black' 阿伯
+    let chessGameOver = false;
+
+    // 棋子顯示文字與分數權重
+    const pieceNames = {
+      'r_k': '帥', 'r_a': '仕', 'r_e': '相', 'r_h': '傌', 'r_r': '俥', 'r_c': '炮', 'r_p': '兵',
+      'b_k': '將', 'b_a': '士', 'b_e': '象', 'b_h': '馬', 'b_r': '車', 'b_c': '包', 'b_p': '卒'
+    };
+    const pieceValues = { 'k': 1000, 'r': 90, 'c': 45, 'h': 40, 'e': 20, 'a': 20, 'p': 10 };
+
+    function initChessBoard() {
+      chessBoard = [
+        ['b_r','b_h','b_e','b_a','b_k','b_a','b_e','b_h','b_r'],
+        [null, null, null, null, null, null, null, null, null],
+        [null, 'b_c',null, null, null, null, null, 'b_c',null],
+        ['b_p',null, 'b_p',null, 'b_p',null, 'b_p',null, 'b_p'],
+        [null, null, null, null, null, null, null, null, null],
+        [null, null, null, null, null, null, null, null, null],
+        ['r_p',null, 'r_p',null, 'r_p',null, 'r_p',null, 'r_p'],
+        [null, 'r_c',null, null, null, null, null, 'r_c',null],
+        [null, null, null, null, null, null, null, null, null],
+        ['r_r','r_h','r_e','r_a','r_k','r_a','r_e','r_h','r_r']
+      ];
+      selectedCell = null;
+      validMoves = [];
+      chessTurn = 'red';
+      chessGameOver = false;
+    }
+
+    function openChessModal() {
+      initChessBoard();
+      document.getElementById('modal-title').innerText = '♟️ 廟埕榕樹下・象棋切磋';
+      document.getElementById('modal-body').innerHTML = `
+        <div id="uncle-talk" class="bg-amber-100 text-red-900 text-xs font-bold py-1.5 px-2 rounded-lg border border-amber-500">
+          👴 阿伯：「少年仔來一盤！你拿紅棋先走！」
+        </div>
+        <canvas id="chessCanvas" width="270" height="300" class="mx-auto bg-[#e7c697] border-2 border-amber-900 rounded cursor-pointer"></canvas>
+        <div class="flex justify-between gap-2 pt-1">
+          <button onclick="openChessModal()" class="flex-1 bg-stone-200 text-stone-800 text-xs font-bold py-1.5 rounded">🔄 重新開局</button>
+          <button onclick="closeModal()" class="flex-1 bg-red-800 text-amber-200 text-xs font-bold py-1.5 rounded">👋 拱手告辭</button>
+        </div>
+      `;
+      const cCanvas = document.getElementById('chessCanvas');
+      cCanvas.addEventListener('pointerdown', handleChessClick);
+      drawChessBoard();
+    }
+
+    // 繪製象棋盤與棋子
+    function drawChessBoard() {
+      const cCanvas = document.getElementById('chessCanvas');
+      if (!cCanvas) return;
+      const cCtx = cCanvas.getContext('2d');
+      const cell = 30;
+      const padX = 15, padY = 15;
+
+      cCtx.clearRect(0, 0, cCanvas.width, cCanvas.height);
+
+      // 畫棋盤格線
+      cCtx.strokeStyle = '#78350f';
+      cCtx.lineWidth = 1;
+      for (let r = 0; r < 10; r++) {
+        cCtx.beginPath();
+        cCtx.moveTo(padX, padY + r * cell);
+        cCtx.lineTo(padX + 8 * cell, padY + r * cell);
+        cCtx.stroke();
+      }
+      for (let c = 0; c < 9; c++) {
+        cCtx.beginPath();
+        cCtx.moveTo(padX + c * cell, padY);
+        cCtx.lineTo(padX + c * cell, padY + 4 * cell);
+        cCtx.stroke();
+        cCtx.beginPath();
+        cCtx.moveTo(padX + c * cell, padY + 5 * cell);
+        cCtx.lineTo(padX + c * cell, padY + 9 * cell);
+        cCtx.stroke();
+      }
+      // 左右兩側邊線貫穿楚河漢界
+      cCtx.beginPath(); cCtx.moveTo(padX, padY + 4 * cell); cCtx.lineTo(padX, padY + 5 * cell); cCtx.stroke();
+      cCtx.beginPath(); cCtx.moveTo(padX + 8 * cell, padY + 4 * cell); cCtx.lineTo(padX + 8 * cell, padY + 5 * cell); cCtx.stroke();
+
+      // 九宮格斜線
+      cCtx.beginPath();
+      cCtx.moveTo(padX + 3 * cell, padY); cCtx.lineTo(padX + 5 * cell, padY + 2 * cell);
+      cCtx.moveTo(padX + 5 * cell, padY); cCtx.lineTo(padX + 3 * cell, padY + 2 * cell);
+      cCtx.moveTo(padX + 3 * cell, padY + 7 * cell); cCtx.lineTo(padX + 5 * cell, padY + 9 * cell);
+      cCtx.moveTo(padX + 5 * cell, padY + 7 * cell); cCtx.lineTo(padX + 3 * cell, padY + 9 * cell);
+      cCtx.stroke();
+
+      // 楚河漢界文字
+      cCtx.fillStyle = '#78350f';
+      cCtx.font = 'bold 13px serif';
+      cCtx.textAlign = 'center';
+      cCtx.fillText('楚 河          漢 界', padX + 4 * cell, padY + 4.65 * cell);
+
+      // 畫合法移動提示點
+      for (const m of validMoves) {
+        cCtx.fillStyle = 'rgba(22, 163, 74, 0.65)';
+        cCtx.beginPath();
+        cCtx.arc(padX + m.c * cell, padY + m.r * cell, 6, 0, Math.PI * 2);
+        cCtx.fill();
+      }
+
+      // 畫棋子
+      for (let r = 0; r < 10; r++) {
+        for (let c = 0; c < 9; c++) {
+          const p = chessBoard[r][c];
+          if (!p) continue;
+          const x = padX + c * cell;
+          const y = padY + r * cell;
+          const isRed = p.startsWith('r_');
+          const isSelected = selectedCell && selectedCell.r === r && selectedCell.c === c;
+
+          // 棋子圓底
+          cCtx.fillStyle = isSelected ? '#fef08a' : '#fffbeb';
+          cCtx.beginPath();
+          cCtx.arc(x, y, 13, 0, Math.PI * 2);
+          cCtx.fill();
+
+          cCtx.strokeStyle = isSelected ? '#16a34a' : (isRed ? '#b91c1c' : '#1f2937');
+          cCtx.lineWidth = isSelected ? 2.5 : 1.5;
+          cCtx.stroke();
+
+          // 棋子文字
+          cCtx.fillStyle = isRed ? '#dc2626' : '#111827';
+          cCtx.font = 'bold 14px serif';
+          cCtx.textAlign = 'center';
+          cCtx.textBaseline = 'middle';
+          cCtx.fillText(pieceNames[p], x, y + 1);
+        }
+      }
+    }
+
+    // 處理點擊棋盤
+    function handleChessClick(e) {
+      if (chessGameOver || chessTurn !== 'red') return;
+      const rect = e.target.getBoundingClientRect();
+      const x = (e.clientX - rect.left) * (270 / rect.width);
+      const y = (e.clientY - rect.top) * (300 / rect.height);
+      const c = Math.round((x - 15) / 30);
+      const r = Math.round((y - 15) / 30);
+      if (r < 0 || r > 9 || c < 0 || c > 8) return;
+
+      // 如果點到合法移動位置，就走棋
+      const move = validMoves.find(m => m.r === r && m.c === c);
+      if (selectedCell && move) {
+        executeChessMove(selectedCell.r, selectedCell.c, r, c);
+        selectedCell = null;
+        validMoves = [];
+        drawChessBoard();
+
+        if (!chessGameOver) {
+          chessTurn = 'black';
+          document.getElementById('uncle-talk').innerText = '👴 阿伯：「嗯...讓我想一下這步...」';
+          setTimeout(aiUncleMove, 600);
+        }
+        return;
+      }
+
+      // 選取自己的紅棋
+      const clickedPiece = chessBoard[r][c];
+      if (clickedPiece && clickedPiece.startsWith('r_')) {
+        selectedCell = { r, c };
+        validMoves = getValidMoves(r, c);
+        drawChessBoard();
+      }
+    }
+
+    // 執行移動與勝負判定
+    function executeChessMove(fr, fc, tr, tc) {
+      const target = chessBoard[tr][tc];
+      chessBoard[tr][tc] = chessBoard[fr][fc];
+      chessBoard[fr][fc] = null;
+
+      if (target === 'b_k') {
+        chessGameOver = true;
+        coins += 300;
+        karma += 20;
+        updateHeaderUI();
+        document.getElementById('uncle-talk').innerText = '👴 阿伯：「哎呀被你將死了！真厲害，賞你 300 文！」';
+        addFloatingText('🏆 贏得象棋・獲得 300 文！', player.x, player.y - 30, '#fde047');
+      } else if (target === 'r_k') {
+        chessGameOver = true;
+        document.getElementById('uncle-talk').innerText = '👴 阿伯：「承讓承讓！再來一盤嗎？」';
+      }
+    }
+
+    // 阿伯 AI 下棋邏輯 (優先吃高分棋子，否則隨機走一步好棋)
+    function aiUncleMove() {
+      if (chessGameOver) return;
+      let allMoves = [];
+      for (let r = 0; r < 10; r++) {
+        for (let c = 0; c < 9; c++) {
+          const p = chessBoard[r][c];
+          if (p && p.startsWith('b_')) {
+            const moves = getValidMoves(r, c);
+            for (const m of moves) {
+              const target = chessBoard[m.r][m.c];
+              const score = target ? pieceValues[target.split('_')[1]] : Math.random() * 5;
+              allMoves.push({ fr: r, fc: c, tr: m.r, tc: m.c, score, captured: target });
+            }
+          }
+        }
+      }
+      if (allMoves.length === 0) {
+        chessGameOver = true;
+        document.getElementById('uncle-talk').innerText = '👴 阿伯：「無路可走了，少年仔你贏了！」';
+        return;
+      }
+      allMoves.sort((a, b) => b.score - a.score);
+      const best = allMoves[0];
+      executeChessMove(best.fr, best.fc, best.tr, best.tc);
+      drawChessBoard();
+
+      if (!chessGameOver) {
+        chessTurn = 'red';
+        document.getElementById('uncle-talk').innerText = best.captured 
+          ? '👴 阿伯：「嘿嘿，吃掉你一子！換你囉！」' 
+          : '👴 阿伯：「換你走，別客氣！」';
+      }
+    }
+
+    // 計算象棋各棋子合法走法
+    function getValidMoves(r, c) {
+      const piece = chessBoard[r][c];
+      if (!piece) return [];
+      const [side, type] = piece.split('_');
+      const moves = [];
+      const isFriend = (nr, nc) => chessBoard[nr][nc] && chessBoard[nr][nc].startsWith(side);
+      const inBounds = (nr, nc) => nr >= 0 && nr <= 9 && nc >= 0 && nc <= 8;
+
+      const addIfValid = (nr, nc) => {
+        if (inBounds(nr, nc) && !isFriend(nr, nc)) moves.push({ r: nr, c: nc });
+      };
+
+      if (type === 'r' || type === 'c') { // 車與炮
+        const dirs = [[-1,0],[1,0],[0,-1],[0,1]];
+        for (const [dr, dc] of dirs) {
+          let nr = r + dr, nc = c + dc, jumped = false;
+          while (inBounds(nr, nc)) {
+            if (!chessBoard[nr][nc]) {
+              if (!jumped) moves.push({ r: nr, c: nc });
+            } else {
+              if (type === 'r') {
+                if (!isFriend(nr, nc)) moves.push({ r: nr, c: nc });
+                break;
+              } else { // 炮隔山打牛
+                if (!jumped) { jumped = true; }
+                else { if (!isFriend(nr, nc)) moves.push({ r: nr, c: nc }); break; }
+              }
+            }
+            nr += dr; nc += dc;
+          }
+        }
+      } else if (type === 'h') { // 馬 (含拐馬腳)
+        const jumps = [
+          [-2,-1,-1,0],[-2,1,-1,0],[2,-1,1,0],[2,1,1,0],
+          [-1,-2,0,-1],[1,-2,0,-1],[-1,2,0,1],[1,2,0,1]
+        ];
+        for (const [dr, dc, lr, lc] of jumps) {
+          if (inBounds(r + lr, c + lc) && !chessBoard[r + lr][c + lc]) addIfValid(r + dr, c + dc);
+        }
+      } else if (type === 'e') { // 相/象 (含塞象眼、不過河)
+        const steps = [[-2,-2,-1,-1],[-2,2,-1,1],[2,-2,1,-1],[2,2,1,1]];
+        for (const [dr, dc, er, ec] of steps) {
+          const nr = r + dr, nc = c + dc;
+          if (side === 'r' && nr < 5) continue;
+          if (side === 'b' && nr > 4) continue;
+          if (inBounds(nr, nc) && !chessBoard[r + er][c + ec]) addIfValid(nr, nc);
+        }
+      } else if (type === 'a') { // 仕/士 (限九宮)
+        for (const [dr, dc] of [[-1,-1],[-1,1],[1,-1],[1,1]]) {
+          const nr = r + dr, nc = c + dc;
+          if (nc < 3 || nc > 5) continue;
+          if (side === 'r' && nr < 7) continue;
+          if (side === 'b' && nr > 2) continue;
+          addIfValid(nr, nc);
+        }
+      } else if (type === 'k') { // 帥/將 (限九宮)
+        for (const [dr, dc] of [[-1,0],[1,0],[0,-1],[0,1]]) {
+          const nr = r + dr, nc = c + dc;
+          if (nc < 3 || nc > 5) continue;
+          if (side === 'r' && nr < 7) continue;
+          if (side === 'b' && nr > 2) continue;
+          addIfValid(nr, nc);
+        }
+      } else if (type === 'p') { // 兵/卒
+        const fwd = side === 'r' ? -1 : 1;
+        addIfValid(r + fwd, c);
+        const crossed = side === 'r' ? r <= 4 : r >= 5;
+        if (crossed) { addIfValid(r, c - 1); addIfValid(r, c + 1); }
+      }
+      return moves;
+    }
+    function gameLoop() {
+      update();
+      draw();
+      requestAnimationFrame(gameLoop);
+    }
+
+    gameLoop();
+  </script>
+</body>
+</html>
